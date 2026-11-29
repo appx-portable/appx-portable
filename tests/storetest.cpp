@@ -102,8 +102,10 @@ int main(int argc, char** argv) {
     // host names on a worker thread and ends the game when that fails.
     ComPtr<__FIVectorView_1_Windows__CNetworking__CHostName> hostNames;
     ComPtr<__FIVectorView_1_Windows__CNetworking__CConnectivity__CConnectionProfile> profiles;
+    ComPtr<__FIVectorView_1_Windows__CNetworking__CConnectivity__CLanIdentifier> lans;
+    // Wine stubs these; Unity's Store player asks on its main thread.
     if (FAILED(network->GetHostNames(&hostNames)) || !hostNames || FAILED(network->GetConnectionProfiles(&profiles)) ||
-        !profiles)
+        !profiles || FAILED(network->GetLanIdentifiers(&lans)) || !lans)
         return 66;
     ComPtr<ICurrentApp> app;
     ComPtr<ICurrentAppWithConsumables> consumables;

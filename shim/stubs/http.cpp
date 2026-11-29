@@ -14,8 +14,12 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.Web.Http.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Networking.h>
+#include <winrt/Windows.Networking.Connectivity.h>
 #include "com/async_id.h"
 #include <mutex>
+#include <vector>
 using namespace Microsoft::WRL;
 using namespace ABI::Windows::Web::Http;
 using namespace ABI::Windows::Web::Http::Filters;
@@ -309,26 +313,56 @@ class NetworkFactory final : public Factory<ABI::Windows::Networking::Connectivi
             IID_PPV_ARGS(&statics));
     }
 
+    // Wine stubs these queries (E_NOTIMPL), which C++/CX callers throw on;
+    // Unity's Store player asks on its main thread, which then ended.
+    // Without Windows' answer: no profiles or LAN identifiers, as offline,
+    // and the machine's own DNS name as its host name.
+    template <class Abi, class Item> static HRESULT View(std::vector<Item> items, Abi** value) {
+        try {
+            auto view = winrt::single_threaded_vector<Item>(std::move(items)).GetView();
+            *value = reinterpret_cast<Abi*>(winrt::detach_abi(view));
+            return S_OK;
+        } catch (...) {
+            return winrt::to_hresult();
+        }
+    }
+    static std::vector<winrt::Windows::Networking::HostName> LocalHostNames() {
+        std::vector<winrt::Windows::Networking::HostName> names;
+        wchar_t name[256];
+        DWORD size = ARRAYSIZE(name);
+        try {
+            if (GetComputerNameExW(ComputerNameDnsHostname, name, &size) && size)
+                names.emplace_back(winrt::hstring(name, size));
+        } catch (...) {}
+        return names;
+    }
+
 public:
     NetworkFactory() : Factory(L"Windows.Networking.Connectivity.NetworkInformation") {}
     HRESULT STDMETHODCALLTYPE
     GetConnectionProfiles(__FIVectorView_1_Windows__CNetworking__CConnectivity__CConnectionProfile** value) override {
+        if (!value) return E_POINTER;
+        *value = nullptr;
         ComPtr<ABI::Windows::Networking::Connectivity::INetworkInformationStatics> statics;
-        auto hr = Os(statics);
-        return SUCCEEDED(hr) ? statics->GetConnectionProfiles(value) : hr;
+        if (SUCCEEDED(Os(statics)) && SUCCEEDED(statics->GetConnectionProfiles(value))) return S_OK;
+        return View(std::vector<winrt::Windows::Networking::Connectivity::ConnectionProfile>(), value);
     }
     HRESULT STDMETHODCALLTYPE
     GetLanIdentifiers(__FIVectorView_1_Windows__CNetworking__CConnectivity__CLanIdentifier** value) override {
+        if (!value) return E_POINTER;
+        *value = nullptr;
         ComPtr<ABI::Windows::Networking::Connectivity::INetworkInformationStatics> statics;
-        auto hr = Os(statics);
-        return SUCCEEDED(hr) ? statics->GetLanIdentifiers(value) : hr;
+        if (SUCCEEDED(Os(statics)) && SUCCEEDED(statics->GetLanIdentifiers(value))) return S_OK;
+        return View(std::vector<winrt::Windows::Networking::Connectivity::LanIdentifier>(), value);
     }
     // Unity's .NET networking (Dns.GetHostName) asks for these on a worker
     // thread, and a failure there ends the game.
     HRESULT STDMETHODCALLTYPE GetHostNames(__FIVectorView_1_Windows__CNetworking__CHostName** value) override {
+        if (!value) return E_POINTER;
+        *value = nullptr;
         ComPtr<ABI::Windows::Networking::Connectivity::INetworkInformationStatics> statics;
-        auto hr = Os(statics);
-        return SUCCEEDED(hr) ? statics->GetHostNames(value) : hr;
+        if (SUCCEEDED(Os(statics)) && SUCCEEDED(statics->GetHostNames(value))) return S_OK;
+        return View(LocalHostNames(), value);
     }
     HRESULT STDMETHODCALLTYPE GetProxyConfigurationAsync(
         ABI::Windows::Foundation::IUriRuntimeClass* uri,
