@@ -99,6 +99,27 @@ int main() {
     ComPtr<ABI::Windows::Devices::Sensors::IAccelerometer> accelerometer;
     CHECK(SUCCEEDED(get(HStringReference(L"Windows.Devices.Sensors.Accelerometer").Get(), &factory)) &&
           SUCCEEDED(factory.As(&accelerometers)) && SUCCEEDED(accelerometers->GetDefault(&accelerometer)));
+    // Unity's Store player asks for the orientation sensor and gyrometer on its
+    // main thread, and stops there when the class is missing.
+    {
+        using namespace ABI::Windows::Devices::Sensors;
+        auto noSensor = [&](const wchar_t* name, auto statics, auto sensor) {
+            factory.Reset();
+            return SUCCEEDED(get(HStringReference(name).Get(), &factory)) && SUCCEEDED(factory.As(&statics)) &&
+                   SUCCEEDED(statics->GetDefault(&sensor)) && !sensor && statics->GetDefault(nullptr) == E_POINTER;
+        };
+        CHECK(noSensor(L"Windows.Devices.Sensors.OrientationSensor", ComPtr<IOrientationSensorStatics>(),
+                       ComPtr<IOrientationSensor>()));
+        CHECK(noSensor(L"Windows.Devices.Sensors.Gyrometer", ComPtr<IGyrometerStatics>(), ComPtr<IGyrometer>()));
+        CHECK(
+            noSensor(L"Windows.Devices.Sensors.Inclinometer", ComPtr<IInclinometerStatics>(), ComPtr<IInclinometer>()));
+        CHECK(noSensor(L"Windows.Devices.Sensors.Compass", ComPtr<ICompassStatics>(), ComPtr<ICompass>()));
+        CHECK(noSensor(L"Windows.Devices.Sensors.LightSensor", ComPtr<ILightSensorStatics>(), ComPtr<ILightSensor>()));
+        CHECK(
+            noSensor(L"Windows.Devices.Sensors.Magnetometer", ComPtr<IMagnetometerStatics>(), ComPtr<IMagnetometer>()));
+        CHECK(noSensor(L"Windows.Devices.Sensors.SimpleOrientationSensor", ComPtr<ISimpleOrientationSensorStatics>(),
+                       ComPtr<ISimpleOrientationSensor>()));
+    }
     // Bejeweled's LayoutAwarePage asks whether it runs in a designer while constructing.
     ComPtr<ABI::Windows::ApplicationModel::IDesignModeStatics> designMode;
     boolean designing = true;
