@@ -228,6 +228,8 @@ class ComponentMetadata
             count.Parameters[0].Name = "value"; count.Parameters[1].Name = "label"; count.Parameters[2].Name = "item";
             Method(renderer, "Tally", ts.Int32, counter);
             Method(renderer, "Box", ts.Object);
+            // Unity's bridge returns BridgeInterface.ExceptionDescription, strings and all.
+            Method(renderer, "Describe", form);
             var printerInterface = Type("IPrinter", TypeAttributes.NotPublic | TypeAttributes.Interface | TypeAttributes.Abstract, null);
             Attribute(printerInterface, "Guid", ts.String, "0f3b8d27-4e61-4c9a-b5d2-7a8e9c1f2d36");
             Method(printerInterface, "Render", ts.String, renderer);

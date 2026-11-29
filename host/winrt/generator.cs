@@ -892,6 +892,61 @@ internal static partial class WinrtProjectionGenerator
         return definition.IsSequentialLayout && definition.PackingSize <= 0 && definition.ClassSize <= 0 &&
             definition.Fields.Where(f => !f.IsStatic).All(BlittableField);
     }
+    // A struct with HSTRING or boolean fields beside blittable ones, as
+    // Unity's BridgeInterface.ExceptionDescription: callbacks convert it
+    // through an ABI mirror; native calls with it stay stubs.
+    private static bool StringStruct(TypeReference type)
+    {
+        if (!selected.Contains(type.FullName) || !PlainStruct(type) || BlittableStruct(type)) return false;
+        var definition = Find(type.FullName);
+        return definition.IsSequentialLayout && definition.PackingSize <= 0 && definition.ClassSize <= 0 &&
+            definition.Fields.Where(f => !f.IsStatic).All(f => BlittableField(f) || f.FieldType.FullName == "System.String" ||
+                f.FieldType.FullName == "System.Boolean");
+    }
+    private static void StringStructAbi(StringBuilder output, TypeDefinition type)
+    {
+        var fields = type.Fields.Where(f => !f.IsStatic).ToList();
+        output.AppendLine("}");
+        output.AppendLine("namespace AppxPortable.WinRT.Projected");
+        output.AppendLine("{");
+        output.AppendLine("    // " + type.FullName + " in its ABI layout: HSTRING and one-byte boolean fields.");
+        output.AppendLine("    internal static class " + type.FullName.Replace('.', '_'));
+        output.AppendLine("    {");
+        output.AppendLine("        [global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential)]");
+        output.AppendLine("        internal struct Abi");
+        output.AppendLine("        {");
+        foreach (FieldDefinition field in fields)
+        {
+            string name = field.FieldType.FullName;
+            output.AppendLine("            public " + (name == "System.String" ? "global::System.IntPtr" : name == "System.Boolean" ? "byte" : Name(field.FieldType)) + " " + field.Name + ";");
+        }
+        output.AppendLine("        }");
+        output.AppendLine("        // A value for a native caller, which then owns its strings.");
+        output.AppendLine("        internal static Abi Give(global::" + type.FullName + " value)");
+        output.AppendLine("        {");
+        output.AppendLine("            var abi = new Abi();");
+        foreach (FieldDefinition field in fields)
+        {
+            string name = field.FieldType.FullName, from = "value." + field.Name;
+            output.AppendLine("            abi." + field.Name + " = " + (name == "System.String" ? "new " + Runtime + "NativeString(" + from + ").Detach()" :
+                name == "System.Boolean" ? from + " ? (byte)1 : (byte)0" : from) + ";");
+        }
+        output.AppendLine("            return abi;");
+        output.AppendLine("        }");
+        output.AppendLine("        // A native caller's value, whose strings it keeps.");
+        output.AppendLine("        internal static global::" + type.FullName + " Read(Abi abi)");
+        output.AppendLine("        {");
+        output.AppendLine("            var value = new global::" + type.FullName + "();");
+        foreach (FieldDefinition field in fields)
+        {
+            string name = field.FieldType.FullName, from = "abi." + field.Name;
+            output.AppendLine("            value." + field.Name + " = " + (name == "System.String" ? Runtime + "NativeString.Read(" + from + ")" :
+                name == "System.Boolean" ? from + " != 0" : from) + ";");
+        }
+        output.AppendLine("            return value;");
+        output.AppendLine("        }");
+        output.AppendLine("    }");
+    }
     private static void PlainStructContract(StringBuilder output, TypeDefinition type, XmlElement surface)
     {
         if (surface.Name != "Struct" || surface.HasChildNodes || !PlainStruct(type))
@@ -909,6 +964,7 @@ internal static partial class WinrtProjectionGenerator
             output.AppendLine("        public " + Name(field.FieldType) + " " + field.Name + ";");
         }
         output.AppendLine("    }");
+        if (StringStruct(type)) StringStructAbi(output, type);
     }
     private static readonly Dictionary<string, string> ClrStructTemplates = new Dictionary<string, string>(StringComparer.Ordinal) {
         { "Windows.Foundation.Point", @"    public struct Point
@@ -1855,6 +1911,7 @@ namespace AppxPortable.WinRT.Projected
             abiType = width == "System.Int32" ? "int" : "uint";
             converted = "unchecked((" + Name(type) + ")" + name + ")";
         }
+        else if (StringStruct(type)) { abiType = Projected(Find(full)) + ".Abi"; converted = Projected(Find(full)) + ".Read(" + name + ")"; }
         else if (type.IsValueType) throw new NotSupportedException("Unknown callback argument ABI: " + full + " " + parameter.Name);
         else if (Available(full) && !IsDelegate(Find(full))) converted = Unwrap(type, name);
         else if (Available(full) && NativeDelegate(Find(full))) converted = Projected(Find(full)) + ".FromNative(" + Runtime + "NativeObject.Borrow(" + name + "))";
@@ -1885,6 +1942,8 @@ namespace AppxPortable.WinRT.Projected
             case "System.String": return "using (var text = new " + Runtime + "NativeString(" + call + ")) " + marshal + "WriteIntPtr(result, text.Detach());";
         }
         if (Available(type.FullName) && Find(type.FullName).IsEnum) return marshal + "WriteInt32(result, unchecked((int)" + call + "));";
+        if (StringStruct(type))
+            return marshal + "StructureToPtr(" + Projected(Find(type.FullName)) + ".Give(" + call + "), result, false);";
         if (type.FullName == "System.Object")
             return "using (var value = " + Runtime + "NativeObject.Box(" + call + ")) " + Runtime + "NativeObject.WriteResult(result, value);";
         if (Available(type.FullName) && NativeDelegate(Find(type.FullName)))

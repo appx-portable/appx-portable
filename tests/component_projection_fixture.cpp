@@ -260,6 +260,12 @@ public:
         return S_OK;
     }
 };
+// Example.Component.Form's ABI: HSTRING, one-byte boolean, INT32.
+struct FormAbi {
+    HSTRING word;
+    boolean primary;
+    INT32 rank;
+};
 // Implemented in managed code by the consumer, like EngineWrapper.IArticleRenderer.
 MIDL_INTERFACE("6a1d3f52-7c0e-4b8a-9f21-5e4d3c2b1a09") IRenderer : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE Begin(BYTE, INT32, HSTRING) = 0;
@@ -270,6 +276,7 @@ MIDL_INTERFACE("6a1d3f52-7c0e-4b8a-9f21-5e4d3c2b1a09") IRenderer : IInspectable 
     virtual HRESULT STDMETHODCALLTYPE Sum(UINT32, const BYTE*, UINT32*) = 0;
     virtual HRESULT STDMETHODCALLTYPE Tally(ICounter*, INT32*) = 0;
     virtual HRESULT STDMETHODCALLTYPE Box(IInspectable**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Describe(FormAbi*) = 0;
 };
 MIDL_INTERFACE("0f3b8d27-4e61-4c9a-b5d2-7a8e9c1f2d36") IPrinter : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE Render(IRenderer*, HSTRING*) = 0;
@@ -331,6 +338,14 @@ public:
         counter->item.As(&left);
         boxed.As(&right);
         if (!left || left.Get() != right.Get()) return E_UNEXPECTED;
+        // A struct result hands the caller its strings.
+        FormAbi form{};
+        hr = renderer->Describe(&form);
+        if (FAILED(hr)) return hr;
+        HString word;
+        word.Attach(form.word);
+        if (wcscmp(word.GetRawBuffer(nullptr), L"described") != 0 || !form.primary || form.rank != 7)
+            return E_UNEXPECTED;
         return renderer->Result(result);
     }
     HRESULT STDMETHODCALLTYPE Keep(IRenderer* value) override {

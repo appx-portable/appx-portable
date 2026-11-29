@@ -16,6 +16,7 @@ class Recorder : IRenderer
     private readonly object item = new object();
     public int Tally(Counter callback) { return callback(21, "tally", item); }
     public object Box() { return item; }
+    public Form Describe() { var form = new Form(); form.Word = "described"; form.Primary = true; form.Rank = 7; return form; }
 }
 class ComponentTest
 {
