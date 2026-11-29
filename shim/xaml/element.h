@@ -45,6 +45,7 @@ HRESULT MakeGrid(IInspectable** value);
 HRESULT MakeSourceXamlElement(const wchar_t* tag, IInspectable** value);
 HRESULT MakeMediaElement(IInspectable** value, bool audioOnly = false);
 HRESULT MakeImage(IInspectable** value);
+HRESULT MakeIdentityTransform(ABI::Windows::UI::Xaml::Media::IGeneralTransform** value);
 HRESULT QueueElementLoaded(IInspectable* value);
 HRESULT DeliverElementLoaded(IInspectable* object);
 HRESULT CurrentApplication(ABI::Windows::UI::Xaml::IApplication** value);
@@ -429,6 +430,11 @@ public:
     HRESULT STDMETHODCALLTYPE put_Clip(ABI::Windows::UI::Xaml::Media::IRectangleGeometry* value) override {
         clip_ = value;
         return S_OK;
+    }
+    // Elements share the host client area's origin (see transform.cpp).
+    HRESULT STDMETHODCALLTYPE TransformToVisual(ABI::Windows::UI::Xaml::IUIElement*,
+                                                ABI::Windows::UI::Xaml::Media::IGeneralTransform** value) override {
+        return MakeIdentityTransform(value);
     }
     HRESULT STDMETHODCALLTYPE get_RenderSize(ABI::Windows::Foundation::Size* value) override {
         if (!value) return E_POINTER;
