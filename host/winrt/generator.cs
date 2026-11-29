@@ -46,6 +46,14 @@ internal static partial class WinrtProjectionGenerator
             p.ParameterType.FullName == "System.String" || p.ParameterType.FullName == "System.Object"));
     }
 
+    // IVectorView<String> results arrive as a read-only snapshot of their strings.
+    private static bool StringView(TypeReference type)
+    {
+        var generic = type as GenericInstanceType;
+        return generic != null && generic.ElementType.FullName == "Windows.Foundation.Collections.IVectorView`1" &&
+            generic.GenericArguments[0].FullName == "System.String";
+    }
+
     private static string Name(TypeReference type)
     {
         ValidateExternalIdentity(type);
@@ -55,6 +63,7 @@ internal static partial class WinrtProjectionGenerator
         var generic = type as GenericInstanceType;
         if (generic != null)
         {
+            if (StringView(type)) return "global::System.Collections.Generic.IReadOnlyList<string>";
             if (ComponentFuture(type) != null) return "global::Windows.Foundation.IAsyncOperation<" + Name(generic.GenericArguments[0]) + ">";
             if (ComponentView(type) != null) return "global::System.Collections.Generic.IReadOnlyList<" + Name(generic.GenericArguments[0]) + ">";
             if (generic.ElementType.FullName == EventHandlerName && generic.GenericArguments.Count == 1 &&
@@ -258,6 +267,7 @@ internal static partial class WinrtProjectionGenerator
         // The CLR projects DateTime, FILETIME ticks in UTC, as a local DateTimeOffset.
         if (result.FullName == DateTimeName) return "global::System.DateTimeOffset.FromFileTime(" + receiver + ".Int64(" + number + "))";
         var view = result as GenericInstanceType;
+        if (StringView(result)) return Runtime + "NativeStrings.Snapshot(" + receiver + ".Object(" + number + "))";
         if (ComponentView(result) != null) return Wrapped(result, receiver + ".Object(" + number + ")");
         if (view != null && view.ElementType.FullName == VectorName)
             return Runtime + "NativeObjectVector<" + Name(VectorItem(view)) + ">.Wrap(" + receiver + ".Object(" + number + "), " +
@@ -472,6 +482,13 @@ internal static partial class WinrtProjectionGenerator
                 arguments.Add(value + ".ToFileTime()");
                 continue;
             }
+            // Windows.Foundation.TimeSpan is one INT64 of 100ns ticks, as TimeSpan.Ticks.
+            if (full == "Windows.Foundation.TimeSpan")
+            {
+                abi.Add("long " + local);
+                arguments.Add(value + ".Ticks");
+                continue;
+            }
             string scalar = Scalar(parameter.ParameterType);
             if (scalar != null)
             {
@@ -582,7 +599,7 @@ internal static partial class WinrtProjectionGenerator
             if (width != "System.Int32" && width != "System.UInt32") throw new NotSupportedException("Unsupported enum return: " + method.ReturnType.FullName);
             resultAbi = width == "System.Int32" ? "int" : "uint";
         }
-        else if (returns && scalarResult == null && !stringResult && method.ReturnType.FullName != "System.Object" && ComponentFuture(method.ReturnType) == null && SdkFuture(method.ReturnType) == null && !ComponentAction(method.ReturnType)) Parameter(method.ReturnType, type.FullName + "." + name);
+        else if (returns && scalarResult == null && !stringResult && method.ReturnType.FullName != "System.Object" && ComponentFuture(method.ReturnType) == null && SdkFuture(method.ReturnType) == null && !ComponentAction(method.ReturnType) && !StringView(method.ReturnType)) Parameter(method.ReturnType, type.FullName + "." + name);
         TypeDefinition owner = MemberInterface(type, method);
         int slot = Slot(owner, method);
         string nativeName = name + (overloaded ? "_" + Literal(slot) : "");
@@ -2213,7 +2230,7 @@ namespace AppxPortable.WinRT.Projected
             {
                 string name = member.GetAttribute("Name");
                 if (member.Name == "Property" && type.Properties.Any(p => p.Name == name && p.GetMethod.IsStatic)) Member(output, type, member, o => Property(o, type, name, false));
-                else if (member.Name == "Method" && type.Methods.Any(m => m.Name == name && m.IsStatic)) Member(output, type, member, o => Method(o, type, name, false));
+                else if (member.Name == "Method" && type.Methods.Any(m => m.Name == name && m.IsStatic)) Member(output, type, member, o => Method(o, type, name, false, member.GetAttribute("Arities")));
                 else if (member.Name == "Event" && type.Events.Any(e => e.Name == name && e.AddMethod != null && e.AddMethod.IsStatic)) Member(output, type, member, o => Event(o, type, name, false));
                 else throw new NotSupportedException("Unsupported static member: " + type.FullName + "." + name);
             }

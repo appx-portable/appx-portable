@@ -502,6 +502,26 @@
   <Class Name="Windows.UI.ViewManagement.ApplicationView">
     <Property Name="Value" />
     <Method Name="TryUnsnap" />
+    <Method Name="GetForCurrentView" />
+    <Property Name="IsFullScreen" />
+  </Class>
+  <Class Name="Windows.System.UserProfile.GlobalizationPreferences">
+    <Property Name="Languages" />
+  </Class>
+  <Class Name="Windows.Security.ExchangeActiveSyncProvisioning.EasClientDeviceInformation">
+    <Constructor />
+    <Property Name="Id" />
+    <Property Name="FriendlyName" />
+  </Class>
+  <Delegate Name="Windows.System.Threading.WorkItemHandler" />
+  <Class Name="Windows.System.Threading.ThreadPool">
+    <Method Name="RunAsync" Arities="1" />
+  </Class>
+  <Delegate Name="Windows.System.Threading.TimerElapsedHandler" />
+  <Class Name="Windows.System.Threading.ThreadPoolTimer">
+    <Method Name="CreateTimer" Arities="2" />
+    <Method Name="CreatePeriodicTimer" Arities="2" />
+    <Method Name="Cancel" />
   </Class>
   <Class Name="Windows.UI.Core.CoreWindow">
     <Method Name="GetForCurrentThread" />

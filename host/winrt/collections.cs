@@ -111,6 +111,13 @@ namespace AppxPortable.WinRT
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int SizeCall(IntPtr self, out uint value);
 
+        // A result's strings, read once; the vector is released.
+        internal static IReadOnlyList<string> Snapshot(NativeObject owned)
+        {
+            if (owned == null) return null;
+            using (owned) return (List<string>)Copy(owned.DangerousGetHandle());
+        }
+
         // GetAt is slot 6 and get_Size slot 7 in both interfaces.
         internal static IList<string> Copy(IntPtr vector)
         {

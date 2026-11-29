@@ -184,6 +184,7 @@ internal static partial class WinrtProjectionGenerator
     }
     private static string Wrapped(Mono.Cecil.TypeReference type, string owned)
     {
+        if (StringView(type)) return Runtime + "NativeStrings.Snapshot(" + owned + ")";
         Mono.Cecil.TypeDefinition definition;
         if (types.TryGetValue(type.FullName, out definition) && IsDelegate(definition))
         {
