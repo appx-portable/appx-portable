@@ -106,6 +106,10 @@ namespace AppxPortable.WinRT.Xaml
 
         internal static void SetContent(global::Windows.UI.Xaml.UIElement content)
         {
+            // Window content is set on the view thread: find its CoreDispatcher
+            // now, so DependencyObject.Dispatcher answers on other threads too.
+            // Hitman GO's sign-in reads it from a Unity thread first.
+            System.GC.KeepAlive(CoreDispatcher);
             Content = content;
             global::Windows.UI.Xaml.Controls.Control.RefreshKeyTarget();
             ShowContent((System.Windows.UIElement)Peers.Of(content));

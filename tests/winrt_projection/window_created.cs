@@ -16,6 +16,16 @@ class WindowCreatedApp : Application
         var window = Window.Current;
         if (window.Dispatcher == null || !ReferenceEquals(window.Dispatcher, window.CoreWindow.Dispatcher))
             throw new Exception("Window and CoreWindow must share the view dispatcher");
+        // Content's dispatcher answers on other threads, as Hitman GO reads its
+        // page's from a Unity thread before the view thread ever has.
+        var content = new Windows.UI.Xaml.Controls.Grid();
+        window.Content = content;
+        Windows.UI.Core.CoreDispatcher seen = null;
+        var reader = new System.Threading.Thread(() => seen = content.Dispatcher);
+        reader.Start();
+        reader.Join();
+        if (!ReferenceEquals(seen, window.Dispatcher))
+            throw new Exception("Content's dispatcher is not the view's on another thread");
         Console.WriteLine("PASS: window created before launch");
         Exit();
     }
