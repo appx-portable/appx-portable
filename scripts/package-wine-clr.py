@@ -51,6 +51,30 @@ def patch_mono_nx_compat(app):
     return dict(path=relative, original_sha256=original_sha256, sha256=corrected_sha256)
 
 
+# The pinned Wine Mono's x86 runtime, rebuilt by scripts/build-wine-mono.sh with
+# wine/wine-mono-iinspectable.patch: results marshalled as IInspectable unbox
+# Windows Runtime values, as the desktop CLR does (docs/wine-clr.md).
+MONO_RUNTIME = "Contents/Resources/wine/share/wine/mono/wine-mono-11.3.0/bin/libmono-2.0-x86.dll"
+
+
+def install_mono_runtime(app, build):
+    """Replace the pinned Mono x86 runtime with the patched build and record both."""
+    source = build / "libmono-2.0-x86.dll"
+    data = source.read_bytes()
+    pe = struct.unpack_from("<I", data, 0x3c)[0] if len(data) >= 0x40 else 0
+    if (data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 4)[0] != 0x14c
+            or data[0x40:0x50] != b"Wine builtin DLL"):
+        raise SystemExit("libmono-2.0-x86.dll must be a Wine x86 builtin")
+    target = app / MONO_RUNTIME
+    if not target.is_file():
+        raise SystemExit("base archive has no expected Mono x86 runtime")
+    original = hashlib.sha256(target.read_bytes()).hexdigest()
+    shutil.copyfile(source, target)
+    return dict(path=MONO_RUNTIME, original_sha256=original, sha256=hashlib.sha256(data).hexdigest(),
+                patch_sha256=hashlib.sha256((build / "wine-mono-iinspectable.patch").read_bytes()).hexdigest(),
+                source_sha256=(build / "wine-mono-source.sha256").read_text().strip())
+
+
 def download_verified(url, sha256):
     """Download url, refusing data whose SHA-256 is not the pinned one."""
     with urllib.request.urlopen(url) as response:
@@ -140,6 +164,7 @@ def main():
         shutil.copyfile(source, target)
         builtin_manifest[modules[module]][arch] = dict(path=relative, sha256=hashlib.sha256(module_data).hexdigest())
     mono_nx_compat = patch_mono_nx_compat(app)
+    mono_runtime = install_mono_runtime(app, build)
     # Replacing a sealed resource invalidates the upstream app signature.
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-",
                     "--preserve-metadata=entitlements,requirements,flags,runtime", str(app)], check=True)
@@ -147,6 +172,7 @@ def main():
     manifest = dict(schema=1, wine_version="11.18", cpu_sha256=hashlib.sha256(data).hexdigest(),
                     menu_sha256=hashlib.sha256(menu_target.read_bytes()).hexdigest(),
                     mono_nx_compat=mono_nx_compat,
+                    mono_runtime=mono_runtime,
                     directwrite_patch_sha256=hashlib.sha256((build / "dwrite.patch").read_bytes()).hexdigest(),
                     media_engine_patch_sha256=hashlib.sha256((build / "mfmediaengine.patch").read_bytes()).hexdigest(),
                     base_url=url, base_sha256=expected,
@@ -161,8 +187,10 @@ def main():
         output.add(stage / "wine-clr.json", arcname="wine-clr.json")
     with tarfile.open(build / "appx-portable-wine-clr-sources.tar.xz", "w:xz", preset=1) as output:
         output.add(Path(__file__).resolve(), arcname="scripts/package-wine-clr.py")
-        for name in ("wine-11.18.tar.xz", "wow64cpu.patch", "mfmediaengine.patch", "dwrite.patch", "build-wine-clr.sh"):
+        for name in ("wine-11.18.tar.xz", "wow64cpu.patch", "mfmediaengine.patch", "dwrite.patch", "build-wine-clr.sh",
+                     "wine-mono-iinspectable.patch"):
             output.add(build / name, arcname=name)
+        output.add(Path(__file__).resolve().parent / "build-wine-mono.sh", arcname="scripts/build-wine-mono.sh")
         for name, path in (("game_menu.m", "wine/game_menu.m"),
                            ("build-macos-menu.sh", "scripts/build-macos-menu.sh"),
                            ("game_menu_test.m", "tests/macos/game_menu.m")):

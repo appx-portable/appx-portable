@@ -1,0 +1,232 @@
+diff -ru a/mono/mono/metadata/cominterop.c b/mono/mono/metadata/cominterop.c
+--- a/mono/mono/metadata/cominterop.c
++++ b/mono/mono/metadata/cominterop.c
+@@ -280,6 +280,9 @@
+ static MonoObject*
+ cominterop_get_ccw_object (MonoCCWInterface* ccw_entry, gboolean verify);
+ 
++static MonoObject*
++cominterop_get_ccw_or_winrt_value (MonoCCWInterface* ccw_entry, gboolean verify);
++
+ static MonoObjectHandle
+ cominterop_get_ccw_handle (MonoCCWInterface* ccw_entry, gboolean verify);
+ 
+@@ -750,6 +753,7 @@
+ 	register_icall (cominterop_object_is_rcw, mono_icall_sig_int32_object, FALSE);
+ 	register_icall (cominterop_get_ccw, mono_icall_sig_ptr_object_ptr, FALSE);
+ 	register_icall (cominterop_get_ccw_object, mono_icall_sig_object_ptr_int32, FALSE);
++	register_icall (cominterop_get_ccw_or_winrt_value, mono_icall_sig_object_ptr_int32, FALSE);
+ 	register_icall (cominterop_get_interface, mono_icall_sig_ptr_object_ptr, FALSE);
+ 
+ 	register_icall (cominterop_type_from_handle, mono_icall_sig_object_ptr, FALSE);
+@@ -1473,7 +1477,7 @@
+ 			mono_mb_emit_icall (mb, cominterop_type_from_handle);
+ 			mono_mb_emit_managed_call (mb, get_com_interface_for_object_internal, NULL);
+ 		}
+-		else if (spec->native == MONO_NATIVE_IUNKNOWN)
++		else if (spec->native == MONO_NATIVE_IUNKNOWN || spec->native == MONO_NATIVE_IINSPECTABLE)
+ 			mono_mb_emit_managed_call (mb, get_iunknown_for_object_internal, NULL);
+ 		else if (spec->native == MONO_NATIVE_IDISPATCH)
+ 			mono_mb_emit_managed_call (mb, get_idispatch_for_object_internal, NULL);
+@@ -1501,6 +1505,9 @@
+ 
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+ 			mono_mb_emit_icon (mb, TRUE);
++			if (spec && spec->native == MONO_NATIVE_IINSPECTABLE)
++			mono_mb_emit_icall (mb, cominterop_get_ccw_or_winrt_value);
++		else
+ 			mono_mb_emit_icall (mb, cominterop_get_ccw_object);
+ 			mono_mb_emit_stloc (mb, ccw_obj);
+ 			mono_mb_emit_ldloc (mb, ccw_obj);
+@@ -1558,7 +1565,10 @@
+ 
+ 		mono_mb_emit_ldloc (mb, ret_ptr);
+ 		mono_mb_emit_icon (mb, TRUE);
+-		mono_mb_emit_icall (mb, cominterop_get_ccw_object);
++		if (spec && spec->native == MONO_NATIVE_IINSPECTABLE)
++			mono_mb_emit_icall (mb, cominterop_get_ccw_or_winrt_value);
++		else
++			mono_mb_emit_icall (mb, cominterop_get_ccw_object);
+ 		mono_mb_emit_stloc (mb, ccw_obj);
+ 		mono_mb_emit_ldloc (mb, ccw_obj);
+ 		pos_ccw = mono_mb_emit_short_branch (mb, CEE_BRTRUE_S);
+@@ -1615,7 +1625,10 @@
+ 		if (t->byref)
+ 			mono_mb_emit_byte (mb, CEE_LDIND_REF);
+ 		mono_mb_emit_icon (mb, TRUE);
+-		mono_mb_emit_icall (mb, cominterop_get_ccw_object);
++		if (spec && spec->native == MONO_NATIVE_IINSPECTABLE)
++			mono_mb_emit_icall (mb, cominterop_get_ccw_or_winrt_value);
++		else
++			mono_mb_emit_icall (mb, cominterop_get_ccw_object);
+ 		mono_mb_emit_stloc (mb, ccw_obj);
+ 		mono_mb_emit_ldloc (mb, ccw_obj);
+ 		pos_ccw = mono_mb_emit_short_branch (mb, CEE_BRTRUE_S);
+@@ -1663,7 +1676,7 @@
+ 				mono_mb_emit_icall (mb, cominterop_type_from_handle);
+ 				mono_mb_emit_managed_call (mb, get_com_interface_for_object_internal, NULL);
+ 			}
+-			else if (spec->native == MONO_NATIVE_IUNKNOWN)
++			else if (spec->native == MONO_NATIVE_IUNKNOWN || spec->native == MONO_NATIVE_IINSPECTABLE)
+ 				mono_mb_emit_managed_call (mb, get_iunknown_for_object_internal, NULL);
+ 			else if (spec->native == MONO_NATIVE_IDISPATCH)
+ 				mono_mb_emit_managed_call (mb, get_idispatch_for_object_internal, NULL);
+@@ -1703,7 +1716,7 @@
+ 			mono_mb_emit_icall (mb, cominterop_type_from_handle);
+ 			mono_mb_emit_managed_call (mb, get_com_interface_for_object_internal, NULL);
+ 		}
+-		else if (spec->native == MONO_NATIVE_IUNKNOWN)
++		else if (spec->native == MONO_NATIVE_IUNKNOWN || spec->native == MONO_NATIVE_IINSPECTABLE)
+ 			mono_mb_emit_managed_call (mb, get_iunknown_for_object_internal, NULL);
+ 		else if (spec->native == MONO_NATIVE_IDISPATCH)
+ 			mono_mb_emit_managed_call (mb, get_idispatch_for_object_internal, NULL);
+@@ -2443,6 +2456,107 @@
+ {
+ 	MonoGCHandle const gchandle = cominterop_get_ccw_gchandle (ccw_entry, verify);
+ 	return gchandle ? mono_gchandle_get_target_internal (gchandle) : NULL;
++}
++
++#ifdef HOST_WIN32
++/* Windows.Foundation.IPropertyValue, {4BD682DD-7554-40E9-9A9B-82654EDE7E62}. */
++static const guint8 cominterop_property_value_iid [] = {
++	0xdd, 0x82, 0xd6, 0x4b, 0x54, 0x75, 0xe9, 0x40, 0x9a, 0x9b, 0x82, 0x65, 0x4e, 0xde, 0x7e, 0x62 };
++
++typedef int (STDCALL *cominterop_property_value_get) (gpointer self, gpointer value);
++
++/*
++ * cominterop_winrt_value:
++ *
++ * A Windows Runtime boxed value (IPropertyValue: integers, floats, char,
++ * boolean, string, Guid) as the managed value the desktop CLR's Windows
++ * Runtime marshaller makes of it, or NULL for any other object.
++ */
++static MonoObject*
++cominterop_winrt_value (MonoIUnknown *unknown)
++{
++	static gconstpointer (WINAPI *get_raw_buffer) (gpointer, guint32*);
++	static int (WINAPI *delete_string) (gpointer);
++	union {
++		guint8 bytes [16];
++		gpointer text;
++		gint64 align;
++	} data;
++	MonoIUnknown *value = NULL;
++	MonoClass *klass = NULL;
++	MonoObject *result = NULL;
++	gpointer *vtable;
++	gint32 type = 0;
++	int slot;
++	ERROR_DECL (error);
++
++	if (!unknown || mono_IUnknown_QueryInterface (unknown, cominterop_property_value_iid, (gpointer*)&value) != MONO_S_OK || !value)
++		return NULL;
++	vtable = *(gpointer**)value;
++	/* IPropertyValue::get_Type, slot 6; the PropertyType enum and getter slots are windows.foundation.h's. */
++	if (((cominterop_property_value_get) vtable [6]) (value, &type) != MONO_S_OK)
++		goto done;
++	switch (type) {
++	case 1: slot = 8; klass = mono_defaults.byte_class; break;
++	case 2: slot = 9; klass = mono_defaults.int16_class; break;
++	case 3: slot = 10; klass = mono_defaults.uint16_class; break;
++	case 4: slot = 11; klass = mono_defaults.int32_class; break;
++	case 5: slot = 12; klass = mono_defaults.uint32_class; break;
++	case 6: slot = 13; klass = mono_defaults.int64_class; break;
++	case 7: slot = 14; klass = mono_defaults.uint64_class; break;
++	case 8: slot = 15; klass = mono_defaults.single_class; break;
++	case 9: slot = 16; klass = mono_defaults.double_class; break;
++	case 10: slot = 17; klass = mono_defaults.char_class; break;
++	case 11: slot = 18; klass = mono_defaults.boolean_class; break;
++	case 12: slot = 19; break;
++	case 16: slot = 20; klass = mono_class_try_load_from_name (mono_defaults.corlib, "System", "Guid"); break;
++	default: goto done;
++	}
++	memset (&data, 0, sizeof (data));
++	if (type == 12 && !get_raw_buffer) {
++		HMODULE combase = LoadLibraryW (L"combase.dll");
++		if (!combase)
++			goto done;
++		delete_string = (int (WINAPI *) (gpointer)) GetProcAddress (combase, "WindowsDeleteString");
++		get_raw_buffer = (gconstpointer (WINAPI *) (gpointer, guint32*)) GetProcAddress (combase, "WindowsGetStringRawBuffer");
++	}
++	if ((type == 12 ? !get_raw_buffer || !delete_string : !klass) ||
++		((cominterop_property_value_get) vtable [slot]) (value, &data) != MONO_S_OK)
++		goto done;
++	if (type == 12) {
++		guint32 length = 0;
++		const gunichar2 *text = (const gunichar2 *) get_raw_buffer (data.text, &length);
++		result = (MonoObject*) mono_string_new_utf16_checked (mono_domain_get (), text, length, error);
++		delete_string (data.text);
++	} else {
++		result = mono_value_box_checked (mono_domain_get (), klass, &data, error);
++	}
++	if (!is_ok (error)) {
++		mono_error_cleanup (error);
++		result = NULL;
++	}
++done:
++	mono_IUnknown_Release (value);
++	return result;
++}
++#endif
++
++/*
++ * cominterop_get_ccw_or_winrt_value:
++ *
++ * An IInspectable result as managed code sees it: the object behind one of
++ * our CCWs, a Windows Runtime boxed value unboxed, or NULL for a native
++ * object, which then gets an RCW.
++ */
++static MonoObject*
++cominterop_get_ccw_or_winrt_value (MonoCCWInterface* ccw_entry, gboolean verify)
++{
++	MonoObject *object = cominterop_get_ccw_object (ccw_entry, verify);
++#ifdef HOST_WIN32
++	if (!object)
++		object = cominterop_winrt_value ((MonoIUnknown*) ccw_entry);
++#endif
++	return object;
+ }
+ 
+ static MonoDomain*
+diff -ru a/mono/mono/metadata/jit-icall-reg.h b/mono/mono/metadata/jit-icall-reg.h
+--- a/mono/mono/metadata/jit-icall-reg.h
++++ b/mono/mono/metadata/jit-icall-reg.h
+@@ -351,6 +351,7 @@
+ MONO_JIT_ICALL (ves_icall_string_new_wrapper) \
+ MONO_JIT_ICALL (ves_icall_thread_finish_async_abort) \
+ MONO_JIT_ICALL (mono_marshal_lookup_pinvoke) \
++MONO_JIT_ICALL (cominterop_get_ccw_or_winrt_value) \
+ 	\
+ MONO_JIT_ICALL (count) \
+ 
+diff -ru a/mono/mono/metadata/marshal.c b/mono/mono/metadata/marshal.c
+--- a/mono/mono/metadata/marshal.c
++++ b/mono/mono/metadata/marshal.c
+@@ -3425,6 +3425,7 @@
+ #if !defined(DISABLE_COM)
+ 		if ((spec && (spec->native == MONO_NATIVE_IUNKNOWN ||
+ 			spec->native == MONO_NATIVE_IDISPATCH ||
++			spec->native == MONO_NATIVE_IINSPECTABLE ||
+ 			spec->native == MONO_NATIVE_INTERFACE)) ||
+ 			(t->type == MONO_TYPE_CLASS && mono_cominterop_is_interface(t->data.klass)))
+ 			return mono_cominterop_emit_marshal_com_interface (m, argnum, t, spec, conv_arg, conv_arg_type, action);
+@@ -6300,6 +6301,7 @@
+ 	case MONO_NATIVE_SAFEARRAY:
+ 	case MONO_NATIVE_IUNKNOWN:
+ 	case MONO_NATIVE_IDISPATCH:
++	case MONO_NATIVE_IINSPECTABLE:
+ 	case MONO_NATIVE_INTERFACE:
+ 	case MONO_NATIVE_ASANY:
+ 	case MONO_NATIVE_FUNC:
+diff -ru a/mono/mono/metadata/metadata.h b/mono/mono/metadata/metadata.h
+--- a/mono/mono/metadata/metadata.h
++++ b/mono/mono/metadata/metadata.h
+@@ -81,7 +81,7 @@
+ 	MONO_NATIVE_LPSTRUCT = 0x2b,
+ 	MONO_NATIVE_CUSTOM = 0x2c,
+ 	MONO_NATIVE_ERROR = 0x2d,
+-	// TODO: MONO_NATIVE_IINSPECTABLE = 0x2e
++	MONO_NATIVE_IINSPECTABLE = 0x2e, /* Windows Runtime object: IInspectable* */
+ 	// TODO: MONO_NATIVE_HSTRING = 0x2f
+ 	MONO_NATIVE_UTF8STR = 0x30,
+ 	MONO_NATIVE_MAX = 0x50 /* no info */

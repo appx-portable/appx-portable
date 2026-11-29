@@ -1,4 +1,4 @@
-"""Pinned Wine Mono DEP correction and its packaged provenance."""
+"""Pinned Wine Mono DEP correction, patched runtime and their packaged provenance."""
 import hashlib
 import importlib.util
 import io
@@ -16,6 +16,7 @@ spec = importlib.util.spec_from_file_location("package_wine_clr", ROOT / "script
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 ASSEMBLY = "Contents/Resources/wine/share/wine/mono/wine-mono-11.3.0/lib/mono/gac/Accessibility/4.0.0.0__b03f5f7f11d50a3a/Accessibility.dll"
+RUNTIME = "Contents/Resources/wine/share/wine/mono/wine-mono-11.3.0/bin/libmono-2.0-x86.dll"
 
 
 def digest(data):
@@ -78,6 +79,29 @@ class MonoNxCompatTests(unittest.TestCase):
                 package.patch_mono_nx_compat(self.app)
         self.assertEqual(self.target.read_bytes(), self.original)
 
+    def test_mono_runtime_must_be_an_x86_wine_builtin(self):
+        build = Path(self.temp.name) / "mono-build"
+        build.mkdir()
+        target = self.app / RUNTIME
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"stock mono")
+        good = bytearray(256)
+        good[:2] = b"MZ"
+        good[0x40:0x50] = b"Wine builtin DLL"
+        struct.pack_into("<I", good, 0x3c, 0x80)
+        good[0x80:0x84] = b"PE\0\0"
+        struct.pack_into("<H", good, 0x84, 0x14c)
+        x64 = bytearray(good)
+        struct.pack_into("<H", x64, 0x84, 0x8664)
+        native = bytearray(good)
+        native[0x40:0x50] = bytes(16)
+        for label, data in (("x64", x64), ("not builtin", native), ("truncated", b"MZ")):
+            with self.subTest(label):
+                (build / "libmono-2.0-x86.dll").write_bytes(bytes(data))
+                with self.assertRaises(SystemExit):
+                    package.install_mono_runtime(self.app, build)
+                self.assertEqual(target.read_bytes(), b"stock mono")
+
     def test_packaged_runtime_is_corrected_before_signing_with_matching_provenance(self):
         build = Path(self.temp.name) / "build"
         build.mkdir()
@@ -102,9 +126,16 @@ class MonoNxCompatTests(unittest.TestCase):
             (build / ("dwrite-" + arch + ".dll")).write_bytes(data + b"text")
         (build / "dwrite.patch").write_bytes(b"text patch")
         (build / "mfmediaengine.patch").write_bytes(b"media patch")
+        runtime = bytearray(cpu)
+        struct.pack_into("<H", runtime, 0x84, 0x14c)
+        runtime = bytes(runtime) + b"patched mono"
+        (build / "libmono-2.0-x86.dll").write_bytes(runtime)
+        (build / "wine-mono-iinspectable.patch").write_bytes(b"mono patch")
+        (build / "wine-mono-source.sha256").write_text("ab" * 32 + "\n")
         base = io.BytesIO()
         with tarfile.open(fileobj=base, mode="w:xz") as archive:
             for name, data in {"Wine Devel.app/" + ASSEMBLY: self.original,
+                               "Wine Devel.app/" + RUNTIME: b"stock mono",
                                "Wine Devel.app/Contents/Resources/wine/lib/wine/x86_64-windows/wow64cpu.dll": b"stock",
                                "Wine Devel.app/Contents/Resources/wine/lib/wine/x86_64-unix/appxmenu.so": b"stock menu"}.items():
                 info = tarfile.TarInfo(name)
@@ -118,6 +149,7 @@ class MonoNxCompatTests(unittest.TestCase):
             self.assertTrue(check)
             self.assertEqual(command[0], "codesign")
             self.assertEqual((build / "runtime/Wine Devel.app" / ASSEMBLY).read_bytes(), self.corrected)
+            self.assertEqual((build / "runtime/Wine Devel.app" / RUNTIME).read_bytes(), runtime)
             for arch, data in media.items():
                 target = build / "runtime/Wine Devel.app/Contents/Resources/wine/lib/wine" / arch / "mfmediaengine.dll"
                 self.assertTrue(target.is_file(), "patched media engine must be staged before signing")
@@ -147,8 +179,11 @@ class MonoNxCompatTests(unittest.TestCase):
         self.assertEqual(manifest["directwrite_patch_sha256"], digest(b"text patch"))
         self.assertEqual(manifest["media_engine_patch_sha256"], digest(b"media patch"))
         self.assertEqual(manifest["mono_nx_compat"], dict(path=ASSEMBLY, original_sha256=digest(self.original), sha256=digest(self.corrected)))
+        self.assertEqual(manifest["mono_runtime"], dict(path=RUNTIME, original_sha256=digest(b"stock mono"), sha256=digest(runtime),
+                                                        patch_sha256=digest(b"mono patch"), source_sha256="ab" * 32))
         with tarfile.open(build / "appx-portable-wine-clr-macos.tar.xz") as archive:
             self.assertEqual(archive.extractfile("Wine Devel.app/" + ASSEMBLY).read(), self.corrected)
+            self.assertEqual(archive.extractfile("Wine Devel.app/" + RUNTIME).read(), runtime)
             self.assertEqual(json.load(archive.extractfile("wine-clr.json")), manifest)
             for arch, data in media.items():
                 self.assertEqual(archive.extractfile("Wine Devel.app/Contents/Resources/wine/lib/wine/" + arch + "/mfmediaengine.dll").read(), data)
@@ -158,6 +193,8 @@ class MonoNxCompatTests(unittest.TestCase):
             self.assertEqual(archive.extractfile("scripts/package-wine-clr.py").read(), (ROOT / "scripts/package-wine-clr.py").read_bytes())
             self.assertEqual(archive.extractfile("dwrite.patch").read(), b"text patch")
             self.assertEqual(archive.extractfile("mfmediaengine.patch").read(), b"media patch")
+            self.assertEqual(archive.extractfile("wine-mono-iinspectable.patch").read(), b"mono patch")
+            self.assertEqual(archive.extractfile("scripts/build-wine-mono.sh").read(), (ROOT / "scripts/build-wine-mono.sh").read_bytes())
             self.assertEqual(json.load(archive.extractfile("wine-clr.json")), manifest)
 
 

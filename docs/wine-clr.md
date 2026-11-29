@@ -56,6 +56,48 @@ suite checks exact bytes, rejected input, signing order, and archive provenance.
 The experiment removed the one-second stalls; occasional 60–71 ms composition
 or frame-pacing outliers remain a separate measurement target.
 
+## Windows Runtime values in IInspectable results
+
+Unity's Store players (Hitman GO, Lara Croft GO) reach engine data through
+`UnityEngineProxy.dll` P/Invokes into `UnityEngineDelegates.dll` that return
+`object` marshalled as `UnmanagedType.IInspectable` (60 and 95 of them). The
+desktop CLR unboxes a returned Windows Runtime boxed value (`IPropertyValue`)
+to the .NET value; `SystemInfo.deviceModel` then casts the result to `string`.
+Wine Mono 11.3.0 lists `IInspectable` (native type 0x2e) only as a TODO and
+marshals such results as a plain object, so every one of these casts threw
+`InvalidCastException` and game startup failed.
+
+`wine/wine-mono-iinspectable.patch` adds the native type and marshals it as a
+COM interface. Results and out parameters first return the managed object
+behind one of Mono's own CCWs, then unbox an `IPropertyValue` holding an
+integer, float, char, boolean, string or Guid, and otherwise make the usual
+RCW. Arguments marshal as `IUnknown`; none of Unity's calls pass `object`
+this way, and boxing them as the CLR does is not implemented. The new icall
+is appended to Mono's icall list, so no existing icall ID changes.
+
+`scripts/build-wine-mono.sh` rebuilds only `libmono-2.0-x86.dll` from the
+pinned source (SHA-256 recorded below) with Wine Mono's own configure flags,
+build order, stripping and builtin marker, using the llvm-mingw release Wine
+Mono pins (its macOS build on macOS). `scripts/package-wine-clr.py` replaces
+the runtime in the bundle before signing and records the stock and patched
+hashes, the patch and the source in `wine-clr.json`; the sources archive
+carries the patch and the build script. The x86_64 runtime is unchanged.
+
+```text
+wine-mono-11.3.0-src.tar.xz: 9f4f03285fbeed484980efbb1eba1c19069244aea401d2ff1585e3990782edf7
+llvm-mingw-20260616-ucrt-macos-universal.tar.xz: 2cab02a2e964bd4aae981150a45985d07c657cfa8d244959eb9e2dcc5eedd7b1
+```
+
+`tests/wine_clr/inspectable.cs` boxes values with Wine's
+`Windows.Foundation.PropertyValue` and returns them through a P/Invoke whose
+result is `[return: MarshalAs(UnmanagedType.IInspectable)] object`, and
+through an out parameter. It requires strings (including empty), Int32,
+Double, Boolean and Guid as .NET values, a managed object back as itself, and
+a native object as a COM wrapper. It fails on the stock runtime (`string
+result: System.Object`) and passes on the patched one. A runtime rebuilt
+without the patch matched the stock one's exports and game behaviour before
+the patch was applied.
+
 ## Reproducing the patch
 
 Use the same Wine 11.18 source archive pinned by `scripts/build-wined3d.sh`:

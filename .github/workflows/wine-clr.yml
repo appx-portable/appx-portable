@@ -6,6 +6,8 @@ on:
             - 'wine/wow64cpu.patch'
             - 'wine/mfmediaengine.patch'
             - 'wine/dwrite.patch'
+            - 'wine/wine-mono-iinspectable.patch'
+            - 'scripts/build-wine-mono.sh'
             - 'wine/game_menu.m'
             - 'scripts/build-macos-menu.sh'
             - 'tests/macos/**'
@@ -38,10 +40,12 @@ jobs:
                   persist-credentials: false
             - name: Install build tools and Rosetta
               run: |
-                  brew install bison llvm lld
+                  brew install bison llvm lld autoconf automake libtool
                   arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
             - name: Build patched engine component
               run: bash scripts/build-wine-clr.sh build/wine-clr
+            - name: Build patched Mono runtime
+              run: bash scripts/build-wine-mono.sh build/wine-clr
             - name: Test runtime packaging
               run: python3 -m unittest discover -s tests/python -p test_wine_clr_package.py -v
             - name: Package pinned Wine runtime
