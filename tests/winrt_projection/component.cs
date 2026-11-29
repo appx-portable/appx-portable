@@ -9,10 +9,13 @@ class Recorder : IRenderer
     private readonly System.Text.StringBuilder log = new System.Text.StringBuilder();
     public void Begin(bool header, int entry, string label) { log.Append(header + ":" + entry + ":" + label + ";"); }
     public void Words(IList<string> words) { log.Append(words == null ? "null" : string.Join(",", words)).Append(";"); }
-    public void Unsupported(Changed callback) { throw new Exception("an unsupported thunk reached managed code"); }
+    public void Unsupported(Visitor callback) { throw new Exception("an unsupported thunk reached managed code"); }
     public double Scale(uint index, double size) { if (index == 0) throw new ArgumentException("zero index"); return index * size; }
     public string Result() { return log.ToString(); }
     public uint Sum(byte[] data) { uint sum = 0; foreach (byte value in data) sum += value; return sum; }
+    private readonly object item = new object();
+    public int Tally(Counter callback) { return callback(21, "tally", item); }
+    public object Box() { return item; }
 }
 class ComponentTest
 {

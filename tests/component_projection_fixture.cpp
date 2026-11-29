@@ -6,6 +6,7 @@
 #include "../shim/xaml/focus.h"
 #include <wrl.h>
 #include <wrl/wrappers/corewrappers.h>
+#include <string>
 #include <vector>
 using namespace Microsoft::WRL;
 using Microsoft::WRL::Wrappers::HString;
@@ -46,7 +47,8 @@ MIDL_INTERFACE("2fc62e47-e1ce-471d-9098-014b39ca938e") IEngine : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE Remove(INT64) = 0;
     virtual HRESULT STDMETHODCALLTYPE Raise(INT32, BYTE, HSTRING, HSTRING*) = 0;
     virtual HRESULT STDMETHODCALLTYPE Fail() = 0;
-    virtual HRESULT STDMETHODCALLTYPE ReadOutputs(INT32, INT32*, UINT32*, BYTE*, WCHAR*, DOUBLE*, HSTRING*, IEngine**, IInspectable**, UINT32*, UINT32*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ReadOutputs(INT32, INT32*, UINT32*, BYTE*, WCHAR*, DOUBLE*, HSTRING*, IEngine**,
+                                                  IInspectable**, UINT32*, UINT32*) = 0;
     virtual HRESULT STDMETHODCALLTYPE References(UINT32*) = 0;
     virtual HRESULT STDMETHODCALLTYPE SetNode(INode*) = 0;
     virtual HRESULT STDMETHODCALLTYPE GetNode(INode**) = 0;
@@ -118,9 +120,9 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Fail() override { return E_INVALIDARG; }
-    HRESULT STDMETHODCALLTYPE ReadOutputs(INT32 mode, INT32* signedValue, UINT32* unsignedValue, BYTE* flag, WCHAR* character,
-                                         DOUBLE* number, HSTRING* text, IEngine** engine, IInspectable** object,
-                                         UINT32* enumeration, UINT32* result) override {
+    HRESULT STDMETHODCALLTYPE ReadOutputs(INT32 mode, INT32* signedValue, UINT32* unsignedValue, BYTE* flag,
+                                          WCHAR* character, DOUBLE* number, HSTRING* text, IEngine** engine,
+                                          IInspectable** object, UINT32* enumeration, UINT32* result) override {
         *signedValue = -1234567;
         *unsignedValue = 0xfedcba98;
         *flag = mode == 0 ? 1 : 0;
@@ -242,14 +244,32 @@ public:
     HRESULT STDMETHODCALLTYPE GetMany(UINT32, UINT32, HSTRING*, UINT32*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE ReplaceAll(UINT32, HSTRING*) override { return E_NOTIMPL; }
 };
+MIDL_INTERFACE("b4f1c2a7-3d5e-4f60-8a9b-0c1d2e3f4a5b") ICounter : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Invoke(INT32, HSTRING, IInspectable*, INT32*) = 0;
+};
+// A native delegate managed code calls back, as Unity's player hands its bridge.
+class Counter final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, ICounter> {
+public:
+    ComPtr<IInspectable> item;
+    std::wstring label;
+    HRESULT STDMETHODCALLTYPE Invoke(INT32 value, HSTRING text, IInspectable* object, INT32* result) override {
+        if (!result) return E_POINTER;
+        label = WindowsGetStringRawBuffer(text, nullptr);
+        item = object;
+        *result = value * 2 + static_cast<INT32>(label.size());
+        return S_OK;
+    }
+};
 // Implemented in managed code by the consumer, like EngineWrapper.IArticleRenderer.
 MIDL_INTERFACE("6a1d3f52-7c0e-4b8a-9f21-5e4d3c2b1a09") IRenderer : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE Begin(BYTE, INT32, HSTRING) = 0;
     virtual HRESULT STDMETHODCALLTYPE Words(IStringVector*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE Unsupported(IChanged*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unsupported(IUnknown*) = 0; // a Visitor delegate
     virtual HRESULT STDMETHODCALLTYPE Scale(UINT32, DOUBLE, DOUBLE*) = 0;
     virtual HRESULT STDMETHODCALLTYPE Result(HSTRING*) = 0;
     virtual HRESULT STDMETHODCALLTYPE Sum(UINT32, const BYTE*, UINT32*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Tally(ICounter*, INT32*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Box(IInspectable**) = 0;
 };
 MIDL_INTERFACE("0f3b8d27-4e61-4c9a-b5d2-7a8e9c1f2d36") IPrinter : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE Render(IRenderer*, HSTRING*) = 0;
@@ -282,7 +302,8 @@ public:
         HString text;
         hr = text.Set(label, ARRAYSIZE(label) - 1);
         if (SUCCEEDED(hr)) hr = renderer->Begin(1, -42, text.Get());
-        if (SUCCEEDED(hr)) hr = renderer->Words(Make<StringVector>(std::initializer_list<const wchar_t*>{L"alpha", L"βeta"}).Get());
+        if (SUCCEEDED(hr))
+            hr = renderer->Words(Make<StringVector>(std::initializer_list<const wchar_t*>{L"alpha", L"βeta"}).Get());
         if (FAILED(hr)) return hr;
         // An argument the projection cannot convert answers E_NOTIMPL without shifting later slots.
         if (renderer->Unsupported(nullptr) != E_NOTIMPL) return E_UNEXPECTED;
@@ -296,6 +317,20 @@ public:
         hr = renderer->Sum(ARRAYSIZE(bytes), bytes, &sum);
         if (FAILED(hr)) return hr;
         if (sum != 253) return E_UNEXPECTED;
+        // The managed side calls the native delegate with a string and a managed
+        // object, returns its result, and hands that object back as its Box.
+        auto counter = Make<Counter>();
+        INT32 tally = 0;
+        hr = renderer->Tally(counter.Get(), &tally);
+        if (FAILED(hr)) return hr;
+        if (tally != 21 * 2 + 5 || counter->label != L"tally" || !counter->item) return E_UNEXPECTED;
+        ComPtr<IInspectable> boxed;
+        hr = renderer->Box(&boxed);
+        if (FAILED(hr)) return hr;
+        ComPtr<IUnknown> left, right;
+        counter->item.As(&left);
+        boxed.As(&right);
+        if (!left || left.Get() != right.Get()) return E_UNEXPECTED;
         return renderer->Result(result);
     }
     HRESULT STDMETHODCALLTYPE Keep(IRenderer* value) override {

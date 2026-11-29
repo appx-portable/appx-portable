@@ -217,6 +217,14 @@ namespace AppxPortable.WinRT
             return Wrap<object>(value, inspectable, v => new InspectableObject(v));
         }
 
+        // A callback's object array: the caller keeps each element's reference.
+        internal static object[] InspectableArray(uint length, IntPtr data)
+        {
+            var items = new object[checked((int)length)];
+            for (int i = 0; i < items.Length; ++i) items[i] = Inspectable(Borrow(Marshal.ReadIntPtr(data, i * IntPtr.Size)));
+            return items;
+        }
+
         // A projected argument as the interface the callee expects; dispose after the call.
         internal static NativeObject Argument(object value, Guid iid)
         {

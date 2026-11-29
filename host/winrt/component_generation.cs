@@ -186,7 +186,10 @@ internal static partial class WinrtProjectionGenerator
     {
         Mono.Cecil.TypeDefinition definition;
         if (types.TryGetValue(type.FullName, out definition) && IsDelegate(definition))
-            throw new System.NotSupportedException("Unsupported native delegate result: " + type.FullName);
+        {
+            if (!NativeDelegate(definition)) throw new System.NotSupportedException("Unsupported native delegate result: " + type.FullName);
+            return Projected(definition) + ".FromNative(" + owned + ")";
+        }
         if (ComponentAction(type)) return Runtime + "NativeComponentProjection.Action(" + owned + ")";
         var sdkFuture = SdkFuture(type);
         if (sdkFuture != null)

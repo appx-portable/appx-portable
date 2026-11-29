@@ -35,6 +35,17 @@ internal static partial class WinrtProjectionGenerator
         return type.BaseType != null && type.BaseType.FullName == "System.MulticastDelegate";
     }
 
+    // A delegate whose native implementation managed code can call: scalar,
+    // blittable struct, string and object arguments; no result, a scalar or a string.
+    private static bool NativeDelegate(TypeDefinition type)
+    {
+        if (!IsDelegate(type)) return false;
+        MethodDefinition invoke = type.Methods.Single(m => m.Name == "Invoke");
+        if (invoke.ReturnType.FullName != "System.Void" && Scalar(invoke.ReturnType) == null && invoke.ReturnType.FullName != "System.String") return false;
+        return invoke.Parameters.All(p => !p.ParameterType.IsByReference && !p.IsOut && (Scalar(p.ParameterType) != null || BlittableStruct(p.ParameterType) ||
+            p.ParameterType.FullName == "System.String" || p.ParameterType.FullName == "System.Object"));
+    }
+
     private static string Name(TypeReference type)
     {
         ValidateExternalIdentity(type);
@@ -364,7 +375,53 @@ internal static partial class WinrtProjectionGenerator
         output.AppendLine("        }");
         output.AppendLine("        internal static readonly " + Runtime + "NativeInterface Interface = new " + Runtime +
             "NativeInterface(" + Guid(type) + ", false, invoke);");
+        if (NativeDelegate(type)) NativeDelegateWrapper(output, type, invoke, resultAbi);
         output.AppendLine("    }");
+    }
+
+    // A native delegate as a managed one, calling its Invoke (slot 3) through the
+    // signature the callback uses; the delegate holds its native reference.
+    private static void NativeDelegateWrapper(StringBuilder output, TypeDefinition type, MethodDefinition invoke, string resultAbi)
+    {
+        bool returns = invoke.ReturnType.FullName != "System.Void";
+        var names = invoke.Parameters.Select(p => "p" + Literal(p.Index)).ToList();
+        output.AppendLine("        internal static global::" + type.FullName + " FromNative(" + Runtime + "NativeObject value)");
+        output.AppendLine("        {");
+        output.AppendLine("            if (value == null) return null;");
+        output.AppendLine("            return (" + string.Join(", ", names) + ") =>");
+        output.AppendLine("            {");
+        var arguments = new List<string>();
+        foreach (ParameterDefinition parameter in invoke.Parameters)
+        {
+            string name = names[parameter.Index], full = parameter.ParameterType.FullName;
+            if (full == "System.String")
+            {
+                output.AppendLine("                using (var s" + Literal(parameter.Index) + " = new " + Runtime + "NativeString(" + name + "))");
+                arguments.Add("s" + Literal(parameter.Index) + ".Value");
+            }
+            else if (full == "System.Object")
+            {
+                output.AppendLine("                using (var o" + Literal(parameter.Index) + " = " + Runtime + "NativeObject.Box(" + name + "))");
+                arguments.Add("o" + Literal(parameter.Index) + " == null ? global::System.IntPtr.Zero : o" + Literal(parameter.Index) + ".DangerousGetHandle()");
+            }
+            else if (full == "System.Boolean") arguments.Add(name + " ? (byte)1 : (byte)0");
+            else if (full == "System.Char") arguments.Add("(ushort)" + name);
+            else arguments.Add(name);
+        }
+        output.AppendLine("                using (var call = new " + Runtime + "NativeObject.Access(value))");
+        output.AppendLine("                {");
+        if (returns) output.AppendLine("                    " + resultAbi + " result;");
+        output.AppendLine("                    int hr = call.Method<InvokeCall>(3)(call.Self" + string.Concat(arguments.Select(a => ", " + a)) + (returns ? ", out result" : "") + ");");
+        if (invoke.ReturnType.FullName == "System.String") output.AppendLine("                    return " + Runtime + "NativeString.TakeResult(hr, result);");
+        else
+        {
+            output.AppendLine("                    " + Runtime + "Errors.Check(hr);");
+            if (returns) output.AppendLine("                    return " + (invoke.ReturnType.FullName == "System.Boolean" ? "result != 0" :
+                invoke.ReturnType.FullName == "System.Char" ? "(char)result" : "result") + ";");
+        }
+        output.AppendLine("                }");
+        output.AppendLine("            };");
+        output.AppendLine("        }");
     }
 
     // Emit the selected pointer/TypeName/scalar/input-byte-array ABI directly.
@@ -1773,6 +1830,8 @@ namespace AppxPortable.WinRT.Projected
             abi.Add("uint"); names.Add(name + "Length");
             if (!parameter.IsOut && array.IsVector && array.ElementType.FullName == "System.Byte")
                 converted = Runtime + "PinnedBytes.Copy(" + name + "Length, " + name + ")";
+            else if (!parameter.IsOut && array.IsVector && array.ElementType.FullName == "System.Object")
+                converted = Runtime + "NativeObject.InspectableArray(" + name + "Length, " + name + ")";
         }
         else if (full == "System.Boolean") { abiType = "byte"; converted = name + " != 0"; }
         else if (full == "System.Char") { abiType = "ushort"; converted = "(char)" + name; }
@@ -1798,6 +1857,7 @@ namespace AppxPortable.WinRT.Projected
         }
         else if (type.IsValueType) throw new NotSupportedException("Unknown callback argument ABI: " + full + " " + parameter.Name);
         else if (Available(full) && !IsDelegate(Find(full))) converted = Unwrap(type, name);
+        else if (Available(full) && NativeDelegate(Find(full))) converted = Projected(Find(full)) + ".FromNative(" + Runtime + "NativeObject.Borrow(" + name + "))";
         abi.Add(abiType); names.Add(name);
         if (converted == null) unsupported = unsupported ?? "argument " + parameter.Name + " " + full;
         arguments.Add(converted);
@@ -1825,6 +1885,11 @@ namespace AppxPortable.WinRT.Projected
             case "System.String": return "using (var text = new " + Runtime + "NativeString(" + call + ")) " + marshal + "WriteIntPtr(result, text.Detach());";
         }
         if (Available(type.FullName) && Find(type.FullName).IsEnum) return marshal + "WriteInt32(result, unchecked((int)" + call + "));";
+        if (type.FullName == "System.Object")
+            return "using (var value = " + Runtime + "NativeObject.Box(" + call + ")) " + Runtime + "NativeObject.WriteResult(result, value);";
+        if (Available(type.FullName) && NativeDelegate(Find(type.FullName)))
+            return "var returned = " + call + "; if (returned == null) " + marshal + "WriteIntPtr(result, global::System.IntPtr.Zero); else using (var held = " +
+                Runtime + "ManagedObject.Hold(returned, " + Projected(Find(type.FullName)) + ".Interface)) { " + marshal + "AddRef(held.Pointer); " + marshal + "WriteIntPtr(result, held.Pointer); }";
         if (implementable.Contains(type.FullName))
             return "var returned = " + call + "; using (var value = " + Argument(type, "returned") + ") " +
                 Runtime + "NativeObject.WriteResult(result, value);";

@@ -119,6 +119,10 @@ class ComponentMetadata
             Method(iface, "Fail", ts.Void);
             iface.Events.Add(new EventDefinition("Changed", EventAttributes.None, handler) { AddMethod = add, RemoveMethod = remove });
             var engine = Type("Engine", TypeAttributes.Public | TypeAttributes.Sealed, ts.Object);
+            // A delegate taking a runtime class, which native delegate wrappers do not convert.
+            var visitor = Type("Visitor", TypeAttributes.Public | TypeAttributes.Sealed, module.ImportReference(typeof(MulticastDelegate)));
+            Attribute(visitor, "Guid", ts.String, "5c7e9a1b-2d4f-4e6a-8b0c-1d3e5f7a9b2c");
+            Method(visitor, "Invoke", ts.Void, engine).Parameters[0].Name = "engine";
             var status = Type("OutputStatus", TypeAttributes.Public | TypeAttributes.Sealed, module.ImportReference(typeof(Enum)));
             status.Fields.Add(new FieldDefinition("value__", FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName, ts.UInt32));
             status.Fields.Add(new FieldDefinition("Value", FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault, status) { Constant = 0xf1234567U });
@@ -148,7 +152,7 @@ class ComponentMetadata
                 Method(iface, "ReadExternalNode", ts.Int32, new TypeReference("Example.External", "INode", module, reference));
                 iface.Events.Add(new EventDefinition("ExternalChanged", EventAttributes.None, externalHandler) { AddMethod = externalAdd, RemoveMethod = externalRemove });
             }
-            Method(iface, "GetChanged", handler);
+            Method(iface, "GetChanged", visitor);
             // A struct with HSTRING and boolean fields, as Practical English Usage's EngineWrapper.WDerivedForm.
             var form = Type("Form", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout, module.ImportReference(typeof(ValueType)));
             form.Fields.Add(new FieldDefinition("Word", FieldAttributes.Public, ts.String));
@@ -213,10 +217,17 @@ class ComponentMetadata
             Attribute(renderer, "Guid", ts.String, "6a1d3f52-7c0e-4b8a-9f21-5e4d3c2b1a09");
             Method(renderer, "Begin", ts.Void, ts.Boolean, ts.Int32, ts.String);
             Method(renderer, "Words", ts.Void, strings);
-            Method(renderer, "Unsupported", ts.Void, handler);
+            Method(renderer, "Unsupported", ts.Void, visitor);
             Method(renderer, "Scale", ts.Double, ts.UInt32, ts.Double);
             Method(renderer, "Result", ts.String);
             Method(renderer, "Sum", ts.UInt32, new ArrayType(ts.Byte));
+            // Unity's bridge receives native delegates and returns objects to native code.
+            var counter = Type("Counter", TypeAttributes.Public | TypeAttributes.Sealed, module.ImportReference(typeof(MulticastDelegate)));
+            Attribute(counter, "Guid", ts.String, "b4f1c2a7-3d5e-4f60-8a9b-0c1d2e3f4a5b");
+            var count = Method(counter, "Invoke", ts.Int32, ts.Int32, ts.String, ts.Object);
+            count.Parameters[0].Name = "value"; count.Parameters[1].Name = "label"; count.Parameters[2].Name = "item";
+            Method(renderer, "Tally", ts.Int32, counter);
+            Method(renderer, "Box", ts.Object);
             var printerInterface = Type("IPrinter", TypeAttributes.NotPublic | TypeAttributes.Interface | TypeAttributes.Abstract, null);
             Attribute(printerInterface, "Guid", ts.String, "0f3b8d27-4e61-4c9a-b5d2-7a8e9c1f2d36");
             Method(printerInterface, "Render", ts.String, renderer);
