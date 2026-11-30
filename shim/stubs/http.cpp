@@ -303,6 +303,45 @@ public:
     }
 };
 using namespace ABI::Windows::Networking::Connectivity;
+// The machine's DNS name as Windows lists it among its host names. Wine's
+// HostName implements only RawName, and Unity's Store player reads the type
+// and names of each host name on its main thread, which then ended.
+class LocalHostName final
+    : public RuntimeClass<RuntimeClassFlags<WinRt>, ABI::Windows::Networking::IHostName, FtmBase> {
+    InspectableClass(L"Windows.Networking.HostName", BaseTrust);
+    const std::wstring name_;
+
+    HRESULT Name(HSTRING* value) const {
+        if (!value) return E_POINTER;
+        return WindowsCreateString(name_.data(), static_cast<UINT32>(name_.size()), value);
+    }
+
+public:
+    explicit LocalHostName(std::wstring name) : name_(std::move(name)) {}
+    HRESULT STDMETHODCALLTYPE get_IPInformation(IIPInformation** value) override {
+        if (!value) return E_POINTER;
+        *value = nullptr; // a domain name has no adapter information
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_RawName(HSTRING* value) override { return Name(value); }
+    HRESULT STDMETHODCALLTYPE get_DisplayName(HSTRING* value) override { return Name(value); }
+    HRESULT STDMETHODCALLTYPE get_CanonicalName(HSTRING* value) override { return Name(value); }
+    HRESULT STDMETHODCALLTYPE get_Type(ABI::Windows::Networking::HostNameType* value) override {
+        if (!value) return E_POINTER;
+        *value = ABI::Windows::Networking::HostNameType_DomainName;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE IsEqual(ABI::Windows::Networking::IHostName* other, boolean* equal) override {
+        if (!equal) return E_POINTER;
+        *equal = false;
+        if (!other) return E_INVALIDARG;
+        Microsoft::WRL::Wrappers::HString canonical;
+        auto hr = other->get_CanonicalName(canonical.GetAddressOf());
+        if (FAILED(hr)) return hr;
+        *equal = _wcsicmp(canonical.GetRawBuffer(nullptr), name_.c_str()) == 0;
+        return S_OK;
+    }
+};
 class NetworkFactory final : public Factory<ABI::Windows::Networking::Connectivity::DefaultINetworkInformationStatics> {
     EventSource<ABI::Windows::Networking::Connectivity::INetworkStatusChangedEventHandler> changed_;
     // Windows' own class works outside a package. It answers the queries about
@@ -330,10 +369,14 @@ class NetworkFactory final : public Factory<ABI::Windows::Networking::Connectivi
         std::vector<winrt::Windows::Networking::HostName> names;
         wchar_t name[256];
         DWORD size = ARRAYSIZE(name);
-        try {
-            if (GetComputerNameExW(ComputerNameDnsHostname, name, &size) && size)
-                names.emplace_back(winrt::hstring(name, size));
-        } catch (...) {}
+        if (GetComputerNameExW(ComputerNameDnsHostname, name, &size) && size) {
+            ComPtr<ABI::Windows::Networking::IHostName> host = Make<LocalHostName>(std::wstring(name, size));
+            if (host) {
+                winrt::Windows::Networking::HostName projected{nullptr};
+                winrt::copy_from_abi(projected, host.Get());
+                names.push_back(projected);
+            }
+        }
         return names;
     }
 

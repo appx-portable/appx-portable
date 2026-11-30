@@ -107,6 +107,18 @@ int main(int argc, char** argv) {
     if (FAILED(network->GetHostNames(&hostNames)) || !hostNames || FAILED(network->GetConnectionProfiles(&profiles)) ||
         !profiles || FAILED(network->GetLanIdentifiers(&lans)) || !lans)
         return 66;
+    // Each host name answers its type and names, as Unity reads them.
+    UINT32 hosts = 0;
+    if (FAILED(hostNames->get_Size(&hosts))) return 67;
+    for (UINT32 i = 0; i < hosts; ++i) {
+        ComPtr<ABI::Windows::Networking::IHostName> host;
+        ABI::Windows::Networking::HostNameType type{};
+        HString display, canonical;
+        if (FAILED(hostNames->GetAt(i, &host)) || FAILED(host->get_Type(&type)) ||
+            FAILED(host->get_DisplayName(display.GetAddressOf())) ||
+            FAILED(host->get_CanonicalName(canonical.GetAddressOf())))
+            return 68;
+    }
     ComPtr<ICurrentApp> app;
     ComPtr<ICurrentAppWithConsumables> consumables;
     if (FAILED(factory.As(&app)) || FAILED(factory.As(&consumables))) return 3;
