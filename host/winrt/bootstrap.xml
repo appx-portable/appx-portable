@@ -602,6 +602,7 @@
   <Interface Name="Windows.Foundation.Collections.IPropertySet" Adapter="StringObjectMap" />
   <Interface Name="Windows.Foundation.Collections.IMapView`2" Adapter="StringMapView" />
   <Interface Name="Windows.Foundation.Collections.IVector`1" Adapter="ObjectVector" />
+  <Interface Name="Windows.Foundation.Collections.IVectorView`1" Adapter="ComponentView" />
   <Enum Name="Windows.Foundation.AsyncStatus" />
   <Interface Name="Windows.Foundation.IAsyncInfo" Adapter="Async" />
   <Interface Name="Windows.Foundation.IAsyncAction" Adapter="Async" />

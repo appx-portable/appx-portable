@@ -2537,6 +2537,13 @@ namespace AppxPortable.WinRT.Projected
                         throw new NotSupportedException("Unsupported object vector surface: " + type.FullName);
                     ValidateVector();
                 }
+                else if (element.GetAttribute("Adapter") == "ComponentView")
+                {
+                    // IReadOnlyList<T> is the projection: selecting the view only
+                    // declares its contract, for component projections' own views.
+                    if (element.Name != "Interface" || element.HasChildNodes || type.FullName != "Windows.Foundation.Collections.IVectorView`1")
+                        throw new NotSupportedException("Unsupported component view surface: " + type.FullName);
+                }
                 else if (element.GetAttribute("Adapter") == "EventHandler")
                 {
                     // System.EventHandler<T> is the projection; only its ABI shape is checked.
