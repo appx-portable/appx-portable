@@ -56,6 +56,35 @@ class StorageIoProjectionTest
             try { stream.WriteByte(1); throw new Exception("write accepted"); } catch (NotSupportedException) { }
             try { stream.Seek(-1, SeekOrigin.Begin); throw new Exception("negative seek accepted"); } catch (IOException) { }
         }
+        // Unity Store games read and write StorageFile streams as .NET streams.
+        using (IRandomAccessStreamWithContentType native = await file.OpenReadAsync())
+        using (Stream stream = native.AsStreamForRead(4096))
+        {
+            byte[] actual = new byte[bytes.Length];
+            Check(await stream.ReadAsync(actual, 0, actual.Length) == bytes.Length && actual.SequenceEqual(bytes), "buffered AsStreamForRead");
+        }
+        try { using (var native = await file.OpenReadAsync()) native.AsStreamForRead(-1); throw new Exception("negative buffer size accepted"); }
+        catch (ArgumentOutOfRangeException) { }
+        string savePath = Path.GetFullPath("save-đá.bin");
+        File.WriteAllBytes(savePath, new byte[] { 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 });
+        StorageFile saveFile = await StorageFile.GetFileFromPathAsync(savePath);
+        using (Stream stream = await saveFile.OpenStreamForWriteAsync())
+        {
+            Check(stream.CanWrite && stream.CanSeek && stream.Position == 0, "write stream capabilities");
+            stream.SetLength(0);
+            await stream.WriteAsync(bytes, 0, bytes.Length);
+            stream.Write(bytes, 0, 3);
+            Check(stream.Position == bytes.Length + 3 && stream.Length == bytes.Length + 3, "written length");
+        }
+        byte[] onDisk = File.ReadAllBytes(savePath);
+        Check(onDisk.Length == bytes.Length + 3 && onDisk.Take(bytes.Length).SequenceEqual(bytes) && onDisk.Skip(bytes.Length).SequenceEqual(bytes.Take(3)), "OpenStreamForWriteAsync bytes on disk");
+        using (Stream stream = await saveFile.OpenStreamForReadAsync())
+        {
+            byte[] actual = new byte[onDisk.Length];
+            int total = 0, read;
+            while ((read = await stream.ReadAsync(actual, total, actual.Length - total)) > 0) total += read;
+            Check(total == onDisk.Length && actual.SequenceEqual(onDisk) && !stream.CanWrite, "OpenStreamForReadAsync bytes");
+        }
         // The game's pak and saved-device-ID paths use DataReader over a native stream.
         using (var native = await file.OpenReadAsync())
         using (var reader = new DataReader(native))

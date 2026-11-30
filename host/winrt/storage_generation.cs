@@ -56,7 +56,9 @@ internal static partial class WinrtProjectionGenerator
             "Create|(System.UInt32)->Windows.Storage.Streams.Buffer" });
         StorageInterface(output, "Input", "Windows.Storage.Streams.IInputStream", new[] {
             "ReadAsync|(Windows.Storage.Streams.IBuffer,System.UInt32,Windows.Storage.Streams.InputStreamOptions)->Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams.IBuffer,System.UInt32>" });
-        StorageInterface(output, "Output", "Windows.Storage.Streams.IOutputStream", new string[0]);
+        StorageInterface(output, "Output", "Windows.Storage.Streams.IOutputStream", new[] {
+            "WriteAsync|(Windows.Storage.Streams.IBuffer)->Windows.Foundation.IAsyncOperationWithProgress`2<System.UInt32,System.UInt32>",
+            "FlushAsync|()->Windows.Foundation.IAsyncOperation`1<System.Boolean>" });
         StorageInterface(output, "Random", "Windows.Storage.Streams.IRandomAccessStream", new[] {
             "get_Size|()->System.UInt64", "put_Size|(System.UInt64)->System.Void", "get_Position|()->System.UInt64", "Seek|(System.UInt64)->System.Void",
             "get_CanRead|()->System.Boolean", "get_CanWrite|()->System.Boolean",
@@ -110,6 +112,8 @@ internal static partial class WinrtProjectionGenerator
         output.AppendLine("        internal const int View_get_Size = " + NamedSlot(view, "get_Size") + ";");
         StorageFuture(output, "Items", "pinterface({" + Iid(view) + "};{" + Iid(Find("Windows.Storage.IStorageItem")) + "})", false);
         StorageFuture(output, "Read", "Windows.Storage.Streams.IBuffer", true);
+        StorageFuture(output, "Write", "System.UInt32", true);
+        StorageFuture(output, "Flush", "System.Boolean", false);
         StorageFuture(output, "Text", "System.String", false);
         StorageFuture(output, "Buffer", "Windows.Storage.Streams.IBuffer", false);
         StorageAction(output);
@@ -176,6 +180,7 @@ internal static partial class WinrtProjectionGenerator
             throw new NotSupportedException("Unsupported storage completion ABI");
         string signature = "string";
         if (result == "System.UInt32") signature = "u4";
+        else if (result == "System.Boolean") signature = "b1";
         else if (result.StartsWith("pinterface(", StringComparison.Ordinal)) signature = result;
         else if (result != "System.String")
         {

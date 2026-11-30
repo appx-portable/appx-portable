@@ -212,6 +212,40 @@ namespace AppxPortable.WinRT
             }
         }
     }
+    // IOutputStream.WriteAsync's IAsyncOperationWithProgress<uint, uint>.
+    internal sealed class NativeWrite : NativeAsync, IAsyncOperationWithProgress<uint, uint>
+    {
+        private NativeWrite(NativeObject value) : base(value, StorageAbi.WriteFuture) { }
+        internal static IAsyncOperationWithProgress<uint, uint> FromNative(NativeObject value)
+        {
+            return NativeObject.Wrap<IAsyncOperationWithProgress<uint, uint>>(value, StorageAbi.WriteFuture.Iid, v => new NativeWrite(v));
+        }
+        public uint GetResults() { return native.UInt32(abi.Results); }
+        public AsyncOperationWithProgressCompletedHandler<uint, uint> Completed
+        {
+            get { return Get<AsyncOperationWithProgressCompletedHandler<uint, uint>>(abi.GetCompleted); }
+            set
+            {
+                Set(abi.PutCompleted, value == null ? null : new Callback
+                {
+                    Original = value,
+                    Completed = (pointer, status) => value(FromNative(NativeObject.Borrow(pointer)), (AsyncStatus)status)
+                }, abi.Completed);
+            }
+        }
+        public AsyncOperationProgressHandler<uint, uint> Progress
+        {
+            get { return Get<AsyncOperationProgressHandler<uint, uint>>(abi.PutCompleted - 1); }
+            set
+            {
+                Set(abi.PutCompleted - 2, value == null ? null : new Callback
+                {
+                    Original = value,
+                    Progress = (pointer, progress) => value(FromNative(NativeObject.Borrow(pointer)), progress)
+                }, abi.Progress);
+            }
+        }
+    }
     internal static class StorageCalls
     {
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate int WriteStringCall(IntPtr self, IntPtr text, out uint count);
@@ -680,6 +714,33 @@ namespace Windows.Storage.Streams
             }
         }
         public void Dispose() { using (var close = native.QueryInterface(StorageAbi.Closable)) close.Call(StorageAbi.Closable_Close); }
+        // IOutputStream on a native stream: random-access streams and GetOutputStreamAt.
+        internal static IAsyncOperationWithProgress<uint, uint> Write(NativeObject native, IBuffer buffer)
+        {
+            if (buffer == null) throw new ArgumentNullException("buffer");
+            using (var output = native.QueryInterface(StorageAbi.Output))
+            using (var access = new NativeObject.Access(output))
+            using (var argument = NativeObject.Argument(buffer, StorageAbi.Buffer))
+            {
+                IntPtr result; int hr = access.Method<StorageCalls.ObjectCall>(StorageAbi.Output_WriteAsync)(access.Self, argument.DangerousGetHandle(), out result);
+                return NativeWrite.FromNative(NativeObject.TakeResult(hr, result));
+            }
+        }
+        internal static IAsyncOperation<bool> Flush(NativeObject native)
+        {
+            using (var output = native.QueryInterface(StorageAbi.Output))
+                return NativeFuture<bool>.Wrap(output.Object(StorageAbi.Output_FlushAsync), StorageAbi.FlushFuture, v => v.Boolean(StorageAbi.FlushFuture.Results));
+        }
+    }
+    internal sealed class OutputStream : IOutputStream, INativeWrapper
+    {
+        private readonly NativeObject native;
+        private OutputStream(NativeObject value) { native = value; }
+        NativeObject INativeWrapper.Native { get { return native; } }
+        internal static IOutputStream FromNative(NativeObject value) { return NativeObject.Wrap<IOutputStream>(value, StorageAbi.Output, v => new OutputStream(v)); }
+        public IAsyncOperationWithProgress<uint, uint> WriteAsync(IBuffer buffer) { return InputStream.Write(native, buffer); }
+        public IAsyncOperation<bool> FlushAsync() { return InputStream.Flush(native); }
+        public void Dispose() { using (var close = native.QueryInterface(StorageAbi.Closable)) close.Call(StorageAbi.Closable_Close); }
     }
     internal sealed class RandomStream : InputStream, IRandomAccessStreamWithContentType
     {
@@ -696,10 +757,10 @@ namespace Windows.Storage.Streams
         public string ContentType { get { using (var value = native.QueryInterface(StorageAbi.Content)) return value.String(StorageAbi.Content_get_ContentType); } }
         public void Seek(ulong position) { using (var value = Random()) StorageCalls.SetWide(value, StorageAbi.Random_Seek, position); }
         public IInputStream GetInputStreamAt(ulong position) { using (var value = Random()) return FromNative(StorageCalls.WideObject(value, StorageAbi.Random_GetInputStreamAt, position)); }
-        public IOutputStream GetOutputStreamAt(ulong position) { throw new NotImplementedException("Windows.Storage.Streams.IRandomAccessStream.GetOutputStreamAt"); }
+        public IOutputStream GetOutputStreamAt(ulong position) { using (var value = Random()) return OutputStream.FromNative(StorageCalls.WideObject(value, StorageAbi.Random_GetOutputStreamAt, position)); }
         public IRandomAccessStream CloneStream() { using (var value = Random()) return FromContent(value.Object(StorageAbi.Random_CloneStream)); }
-        public IAsyncOperationWithProgress<uint, uint> WriteAsync(IBuffer buffer) { throw new NotImplementedException("Windows.Storage.Streams.IOutputStream.WriteAsync"); }
-        public IAsyncOperation<bool> FlushAsync() { throw new NotImplementedException("Windows.Storage.Streams.IOutputStream.FlushAsync"); }
+        public IAsyncOperationWithProgress<uint, uint> WriteAsync(IBuffer buffer) { return Write(native, buffer); }
+        public IAsyncOperation<bool> FlushAsync() { return Flush(native); }
     }
 }
 namespace AppxPortable.WinRT
