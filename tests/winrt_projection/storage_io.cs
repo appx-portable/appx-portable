@@ -56,6 +56,35 @@ class StorageIoProjectionTest
             try { stream.WriteByte(1); throw new Exception("write accepted"); } catch (NotSupportedException) { }
             try { stream.Seek(-1, SeekOrigin.Begin); throw new Exception("negative seek accepted"); } catch (IOException) { }
         }
+        // Lara Croft GO encrypts its saves with PBKDF2_SHA1 keys and AES_CBC.
+        {
+            var kdf = Windows.Security.Cryptography.Core.KeyDerivationAlgorithmProvider.OpenAlgorithm("PBKDF2_SHA1");
+            var rfc6070 = Windows.Security.Cryptography.Core.CryptographicEngine.DeriveKeyMaterial(
+                kdf.CreateKey(System.Text.Encoding.UTF8.GetBytes("password").AsBuffer()),
+                Windows.Security.Cryptography.Core.KeyDerivationParameters.BuildForPbkdf2(System.Text.Encoding.UTF8.GetBytes("salt").AsBuffer(), 2), 20);
+            Check(BitConverter.ToString(rfc6070.ToArray()) == "EA-6C-01-4D-C7-2D-6F-8C-CD-1E-D9-2A-CE-1D-41-F0-D8-DE-89-57", "PBKDF2_SHA1 RFC 6070 vector");
+            var aes = Windows.Security.Cryptography.Core.SymmetricKeyAlgorithmProvider.OpenAlgorithm("AES_CBC");
+            Func<string, byte[]> hex = h => Enumerable.Range(0, h.Length / 2).Select(i => Convert.ToByte(h.Substring(i * 2, 2), 16)).ToArray();
+            var key = aes.CreateSymmetricKey(hex("2b7e151628aed2a6abf7158809cf4f3c").AsBuffer());
+            var iv = hex("000102030405060708090a0b0c0d0e0f").AsBuffer();
+            var cipher = Windows.Security.Cryptography.Core.CryptographicEngine.Encrypt(key, hex("6bc1bee22e409f96e93d7e117393172a").AsBuffer(), iv);
+            Check(BitConverter.ToString(cipher.ToArray()) == "76-49-AB-AC-81-19-B2-46-CE-E9-8E-9B-12-E9-19-7D", "AES_CBC SP 800-38A vector");
+            byte[] plain;
+            Windows.Security.Cryptography.CryptographicBuffer.CopyToByteArray(Windows.Security.Cryptography.Core.CryptographicEngine.Decrypt(key, cipher, iv), out plain);
+            Check(plain.SequenceEqual(hex("6bc1bee22e409f96e93d7e117393172a")), "AES_CBC decrypts its own output");
+            // Lara's shape: a derived 256-bit key over whole blocks.
+            var derived = Windows.Security.Cryptography.Core.CryptographicEngine.DeriveKeyMaterial(kdf.CreateKey(bytes.AsBuffer()),
+                Windows.Security.Cryptography.Core.KeyDerivationParameters.BuildForPbkdf2(hex("0102030405060708").AsBuffer(), 1000), 32);
+            var save = aes.CreateSymmetricKey(derived);
+            Check(save.KeySize == 256, "derived key size");
+            var block = new byte[32]; block[0] = 42;
+            byte[] back;
+            Windows.Security.Cryptography.CryptographicBuffer.CopyToByteArray(Windows.Security.Cryptography.Core.CryptographicEngine.Decrypt(save,
+                Windows.Security.Cryptography.Core.CryptographicEngine.Encrypt(save, block.AsBuffer(), iv), iv), out back);
+            Check(back.SequenceEqual(block), "derived AES_CBC round trip");
+            try { Windows.Security.Cryptography.Core.CryptographicEngine.Encrypt(save, new byte[5].AsBuffer(), iv); throw new Exception("partial block accepted"); }
+            catch (ArgumentException) { }
+        }
         // Unity Store games read and write StorageFile streams as .NET streams.
         using (IRandomAccessStreamWithContentType native = await file.OpenReadAsync())
         using (Stream stream = native.AsStreamForRead(4096))
