@@ -9,7 +9,8 @@ namespace Windows.UI.Xaml.Controls
         : AppxPortable.WinRT.Interop.INativeObject
 #endif
     {
-        private NativeObject nativeControl;
+        // Assigned only where the interop contract hands out native controls.
+        private NativeObject nativeControl = null;
 
         internal static void RefreshKeyTarget()
         {
