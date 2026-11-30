@@ -179,6 +179,22 @@ int main() {
     if (!scale) return 1;
     float x = 0;
     CHECK(SUCCEEDED(scale->get_CompositionScaleX(&x)) && x == 1);
+    // Unity's Store player places its swap chain from the panel's transform
+    // to the root; elements share the host client area's origin.
+    {
+        using namespace ABI::Windows::Foundation;
+        ComPtr<ABI::Windows::UI::Xaml::IUIElement> ui;
+        ComPtr<ABI::Windows::UI::Xaml::Media::IGeneralTransform> transform, inverse;
+        Point origin{};
+        Rect bounds{};
+        boolean done = false;
+        CHECK(SUCCEEDED(panel.As(&ui)) && SUCCEEDED(ui->TransformToVisual(nullptr, &transform)) && transform &&
+              SUCCEEDED(transform->TransformPoint(Point{3, 4}, &origin)) && origin.X == 3 && origin.Y == 4 &&
+              SUCCEEDED(transform->TryTransform(Point{5, 6}, &origin, &done)) && done && origin.X == 5 &&
+              SUCCEEDED(transform->TransformBounds(Rect{1, 2, 30, 40}, &bounds)) && bounds.Width == 30 &&
+              bounds.Height == 40 && SUCCEEDED(transform->get_Inverse(&inverse)) && inverse &&
+              ui->TransformToVisual(nullptr, nullptr) == E_POINTER);
+    }
     ComPtr<IInspectable> background, sameBackground;
     CHECK(SUCCEEDED(element->FindName(HStringReference(L"SwapChainPanel").Get(), &background)) && background);
     CHECK(SUCCEEDED(element->FindName(HStringReference(L"SwapChainPanel").Get(), &sameBackground)) &&
